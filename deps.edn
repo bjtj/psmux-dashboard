@@ -1,0 +1,22 @@
+{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}
+        metosin/reitit-ring {:mvn/version "0.11.0"}
+        ring/ring-jetty-adapter {:mvn/version "1.12.2"}
+        ring/ring-defaults {:mvn/version "0.5.0"}
+        hiccup/hiccup {:mvn/version "2.0.0"}
+        com.github.seancorfield/next.jdbc {:mvn/version "1.4.72"}
+        com.h2database/h2 {:mvn/version "2.3.232"}}
+ :aliases
+ {:run {:main-opts ["-m" "psmux-dashboard.core"]}
+  :dev {:extra-paths ["dev"]
+        :extra-deps {com.nextjournal/beholder {:mvn/version "1.0.3"}
+                     org.clojure/tools.namespace {:mvn/version "1.5.1"}}
+        :main-opts ["-m" "psmux-dashboard.dev"]}
+  :dev-test {:extra-paths ["dev" "tests"]
+             :extra-deps {com.nextjournal/beholder {:mvn/version "1.0.3"}
+                          org.clojure/tools.namespace {:mvn/version "1.5.1"}}
+             :main-opts ["-m" "psmux-dashboard.dev-test"]}
+  :test {:extra-paths ["tests"] :main-opts ["-m" "psmux-dashboard.test-runner"]}
+  :smoke {:extra-paths ["tests"] :main-opts ["-m" "psmux-dashboard.smoke"]}
+  :lint {:extra-deps {clj-kondo/clj-kondo {:mvn/version "2025.01.16"}}
+         :main-opts ["-m" "clj-kondo.main" "--lint" "src" "dev" "tests"]}}}

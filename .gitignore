@@ -1,0 +1,10 @@
+.cpcache/
+.clj-kondo/.cache/
+.lsp/
+data/
+target/
+.env
+*.log
+node_modules/
+resources/public/app.css
+logs/
