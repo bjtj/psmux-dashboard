@@ -3,10 +3,12 @@
             [psmux-dashboard.app-test]
             [psmux-dashboard.config-test]
             [psmux-dashboard.logs-test]
-            [psmux-dashboard.jobs-test]))
+            [psmux-dashboard.jobs-test]
+            [psmux-dashboard.stream-test]))
 
 (defn -main [& _]
   (let [result (test/run-tests 'psmux-dashboard.app-test 'psmux-dashboard.config-test
-                               'psmux-dashboard.logs-test 'psmux-dashboard.jobs-test)]
+                               'psmux-dashboard.logs-test 'psmux-dashboard.jobs-test
+                               'psmux-dashboard.stream-test)]
     (shutdown-agents)
     (System/exit (if (zero? (+ (:fail result) (:error result))) 0 1))))

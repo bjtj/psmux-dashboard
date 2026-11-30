@@ -175,18 +175,21 @@ Start, Stop, and Restart are all disabled while checking session status, when Se
 Out of control is shown, or while a control job is pending. The server also checks for external
 runs during control operations.
 
-Every 10 seconds, `/service-status` updates statistics, status labels, external-run notices, and
-control buttons through htmx OOB swaps. It does not reload entire cards or the page. Creating or
-editing a service refreshes the list. Elapsed seconds appear only for configured health checks
-and measure time since the last result was displayed. The browser calculates this without extra
-requests. If a status request fails, the previous result's elapsed time continues to increase.
+An authenticated, same-origin WebSocket at `/service-stream` pushes statistics, status labels,
+external-run notices, and control buttons through htmx OOB swaps. Browsers do not poll status
+endpoints. Connected tabs share server-side health checks, run every 10 seconds after the previous
+check finishes; job changes are checked every 500 ms and pushed without waiting for health checks.
+Creating or editing a service refreshes the list and requests a fresh snapshot. The browser
+reconnects with backoff, disables controls while disconnected, and receives the current state
+after reconnecting. Logout and session expiry close the connection. Health-result ages are
+calculated locally. Log content still uses its separate, modal-only polling lifecycle.
 
 ### Asynchronous controls
 
 Start, Stop, and Restart return HTTP 202 after queuing a job. Controls are disabled immediately,
-and the card displays `Starting`, `Stopping`, or `Restarting` while polling that service every
-second. Completion updates its status; failures appear on the card. The normal 10-second polling
-continues, with response versions preventing delayed responses from re-enabling controls.
+and the session label displays `Starting`, `Stopping`, or `Restarting`. WebSocket updates carry
+completion and failure results. Version checks prevent delayed HTTP or WebSocket responses from
+re-enabling busy controls.
 A lost response triggers a status lookup, never an automatic retry of the control command.
 
 Duplicate jobs and settings saves are rejected while a service has a pending job. Different
@@ -245,7 +248,7 @@ clojure -M:dev-test # Watcher, error recovery, and session preservation tests
 clojure -M:lint     # clj-kondo static checks
 pwsh -NoProfile -File tests/dev_scripts_test.ps1
 pwsh -NoProfile -File tests/service_runner_test.ps1
-node --test tests/control_polling_test.cjs tests/log_polling_test.cjs tests/theme_test.cjs
+node --test tests/*.cjs
 git diff --check
 ```
 

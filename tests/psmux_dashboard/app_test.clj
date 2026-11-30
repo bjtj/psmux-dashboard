@@ -241,7 +241,7 @@
           (let [poll (handler (assoc request :request-method :get
                                     :uri (str "/services/" id "/control/state")))]
             (is (str/includes? (:body poll) "Starting"))
-            (is (str/includes? (:body poll) "every 1s"))
+            (is (not (str/includes? (:body poll) "every 1s")))
             (is (= 3 (count (re-seq #" disabled=" (:body poll))))))
           (let [values (into {} (map (fn [[k v]] [(name k) v]) record))
                 edit (handler (assoc request :uri (str "/services/" id "/settings/edit")
@@ -404,7 +404,7 @@
     (let [record (assoc example-service :status (:external status-values) :health_command health)
           markup (views/html (views/service-status-updates {:role "admin"} [record]))]
       (is (= (not (str/blank? health)) (str/includes? markup "data-status-age=")))
-      (is (= 4 (count (re-seq #"hx-swap-oob=" markup))))
+      (is (= 5 (count (re-seq #"hx-swap-oob=" markup))))
       (is (not (str/includes? markup "<article")))
       (is (not (str/includes? markup "<details")))
       (is (= 3 (count (re-seq #" disabled=" markup))))))
@@ -412,7 +412,7 @@
         admin (views/html (views/service-status-updates {:role "admin"} [record]))
         viewer (views/html (views/service-status-updates {:role "user"} [record]))]
     (is (= 1 (count (re-seq #" disabled=" admin))))
-    (is (= "message-slot" (get-in (views/service-notice record) [1 :class])))
+    (is (= "service-message" (get-in (views/service-notice record) [1 :class])))
     (is (not (str/includes? viewer "service-controls-")))
     (is (not (str/includes? viewer "<form")))
     (is (= 3 (count (re-seq #"hx-swap-oob=" viewer))))))
@@ -529,6 +529,54 @@
     (is (str/includes? markup "Appearance: Light"))))
 
 
+(deftest action-progress-replaces-the-session-badge
+  (doseq [[action label] [["start" "Starting…"] ["stop" "Stopping…"] ["restart" "Restarting…"]]]
+    (let [record (assoc example-service :id 4 :status (:healthy status-values)
+                        :job {:phase :running :action action :version 5})
+          labels (views/html (views/service-status-labels record))
+          update (views/html (views/control-update record))]
+      (is (str/includes? labels label))
+      (is (not (str/includes? labels "Session active")))
+      (is (str/includes? labels "Healthy"))
+      (is (not (str/includes? (views/html (views/service-controls record)) label)))
+      (is (str/includes? update "id=\"service-session-4\""))
+      (is (str/includes? update "hx-swap-oob=\"outerHTML\"")))))
+
+(deftest service-feedback-is-above-the-card-title
+  (let [record (assoc example-service :id 4 :status (:external status-values)
+                      :job {:phase :finished :action "restart" :version 6 :error "Failed"})
+        markup (views/html (views/service-list {:role "admin"} [record]))
+        title (.indexOf markup "card-title")]
+    (is (< (.indexOf markup "id=\"service-notice-4\"") title))
+    (is (< (.indexOf markup "id=\"service-control-feedback-4\"") title))
+    (is (< (.indexOf markup "data-control-error=") title))
+    (is (not (str/includes? (views/html (views/service-controls record)) "Last restart failed")))
+    (is (not (str/includes? (views/html (views/service-list {:role "user"} [record]))
+                            "service-control-feedback-4")))))
+
+(deftest control-errors-identify-the-failed-action
+  (doseq [[action label] [["start" "Last start failed"] ["stop" "Last stop failed"]
+                         ["restart" "Last restart failed"]]]
+    (let [markup (views/html
+                   (views/service-control-feedback
+                     (assoc example-service :id 4 :status (:healthy status-values)
+                            :job {:phase :finished :action action :version 6
+                                  :error "psmux response timed out."})))]
+      (is (str/includes? markup (str label ": psmux response timed out.")))
+      (is (str/includes? markup "data-control-failure=\"4:6\""))
+      (is (str/includes? markup "Dismiss action error")))))
+
+(deftest attach-command-rendering
+  (let [command (service/attach-command {:psmux "C:\\Program Files\\psmux.exe"
+                                         :namespace "team's $dev"} {:id 4})
+        record (assoc example-service :attach-command command :status (:healthy status-values))]
+    (is (= "& 'C:\\Program Files\\psmux.exe' -L 'team''s $dev' attach -t 'svc-4'" command))
+    (is (str/includes? (views/html (views/service-list {:role "admin"} [record]))
+                       "data-service-attach="))
+    (is (not (str/includes? (views/html (views/service-list {:role "user"} [record]))
+                            "data-service-attach=")))
+    (is (str/includes? (views/html (views/attach-drawer)) "Copy command"))))
+
 (deftest service-url-validation-and-rendering
   (doseq [url [nil "" "http://localhost:8080" "https://example.com/path?q=1&next=2"
                "http://100.64.0.1:3000" "http://[::1]:8080" "HTTPS://example.com"]]
@@ -544,12 +592,14 @@
     (let [record (assoc example-service :status status
                         :service_url "https://example.com/?a=1&b=2")
           markup (views/html (views/service-list {:role role} [record]))]
-      (is (str/includes? markup "Open service"))
+      (is (str/includes? markup "(opens in a new tab)"))
+      (is (not (str/includes? markup ">Open service<")))
       (is (str/includes? markup "href=\"https://example.com/?a=1&amp;b=2\""))
       (is (str/includes? markup "target=\"_blank\""))
       (is (str/includes? markup "rel=\"noopener noreferrer\""))))
   (is (not (str/includes? (views/html (views/service-list {:role "user"}
-                                                        [example-service])) "Open service"))))
+                                                        [example-service]))
+                          "(opens in a new tab)"))))
 
 (deftest service-url-create-edit-and-clear
   (let [ds (database) settings (config/build-config {})]
@@ -615,7 +665,8 @@
             (is (str/includes? body "Checking service status"))
             (is (not (str/includes? body "Checking session")))
             (is (not (str/includes? body "Checking health")))
-            (is (str/includes? body "load, every 10s"))
+            (is (not (str/includes? body "load, every 10s")))
+            (is (str/includes? body "service-stream-status"))
             (is (not (str/includes? body "data-status-age=")))
             (is (= (if (= username "admin") 3 0)
                    (count (re-seq #"<button[^>]* disabled=" body))))))

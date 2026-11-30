@@ -6,6 +6,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $encoding = [Text.UTF8Encoding]::new($false)
+# Native UTF-8 output must be decoded before it reaches the UTF-8 log writer.
+[Console]::InputEncoding = $encoding
+[Console]::OutputEncoding = $encoding
+$OutputEncoding = $encoding
+$PSStyle.OutputRendering = 'Ansi'
 $maximumBytes = 262144
 $exitCode = 1
 $finished = $false
@@ -36,7 +41,17 @@ try {
   # A child shell isolates user 'exit' statements from this runner's final log entry.
   # Keep it in this console so psmux Ctrl+C reaches the service as well as the runner.
   $shell = Join-Path $PSHOME 'pwsh.exe'
-  & $shell -NoLogo -NoProfile -NonInteractive -EncodedCommand $CommandBase64 2>&1 |
+  $command = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($CommandBase64))
+  $bootstrap = @'
+$encoding = [Text.UTF8Encoding]::new($false)
+[Console]::InputEncoding = $encoding
+[Console]::OutputEncoding = $encoding
+$OutputEncoding = $encoding
+$PSStyle.OutputRendering = 'Ansi'
+'@
+  $encoded = [Convert]::ToBase64String(
+    [Text.Encoding]::Unicode.GetBytes($bootstrap + [Environment]::NewLine + $command))
+  & $shell -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1 |
     ForEach-Object {
       $line = $_.ToString()
       Write-ServiceLog $line

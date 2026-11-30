@@ -128,6 +128,13 @@ avoid an incorrect initial theme. System mode follows `prefers-color-scheme`; Li
 default. Preserve semantic daisyUI colors in both themes.
 Test with `node --test tests/theme_test.cjs`.
 
+Service status uses the authenticated, same-origin `/service-stream` WebSocket. Keep control
+mutations on CSRF-protected HTTP POSTs and retain the single recovery GET after a lost response.
+`stream.clj` is stable across refreshes, resolves application Vars under the jobs code read lock,
+and requires a process restart after edits. Stop shared health checks when no clients remain.
+Test streaming with `tests/psmux_dashboard/stream_test.clj` and
+`node --test tests/service_stream_test.cjs`; never start real services in tests.
+
 Appearance radio changes are drafts: only Apply changes the theme and storage. All dismissals
 discard the draft; reopening restores the applied mode.
 

@@ -39,6 +39,18 @@
           (deliver release true)
           (doseq [id [1 2]] (await-finished settings id)))))))
 
+(deftest request-identities-survive-completion-and-do-not-reuse-reset-versions
+  (with-redefs [service/perform-job! (fn [& _] {:error "Failed"})]
+    (let [first-config (config/build-config {})
+          second-config (config/build-config {})
+          first-job (jobs/submit! first-config 4 "restart" #(hash-map :id 4))
+          second-job (jobs/submit! second-config 4 "restart" #(hash-map :id 4))]
+      (is (= 1 (:version first-job) (:version second-job)))
+      (is (string? (:request-id first-job)))
+      (is (not= (:request-id first-job) (:request-id second-job)))
+      (is (= (:request-id first-job) (:request-id (await-finished first-config 4))))
+      (is (= (:request-id second-job) (:request-id (await-finished second-config 4)))))))
+
 (deftest failures-release-service-for-retry
   (let [settings (config/build-config {})]
     (with-redefs [service/perform-job! (fn [& _] (throw (Exception. "private detail")))]

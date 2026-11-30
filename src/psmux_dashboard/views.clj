@@ -81,14 +81,19 @@
                :_ "on click call #directory-picker.showModal()"}
       (icon "folder-open") "Browse folders"])))
 
+(defn- dialog-header [id title actions]
+  [:div {:class "mb-3 flex items-center justify-between gap-4"}
+   [:h2 {:id (str id "-title") :class "text-lg font-bold"} title]
+   [:div {:class "flex shrink-0 items-center gap-2"}
+    actions
+    [:button {:type "button" :class "btn btn-ghost btn-sm" :aria-label (str title " close")
+              :_ (str "on click call #" id ".close()")} (icon "x") "Close"]]])
+
 (defn- dialog-frame [id title content drawer?]
   [:dialog {:id id :class (if drawer? "modal side-drawer" "modal modal-middle")
             :aria-labelledby (str id "-title")}
    [:div {:class (if drawer? "modal-box" "modal-box w-11/12 max-w-2xl")}
-    [:div {:class "mb-3 flex items-center justify-between gap-4"}
-     [:h2 {:id (str id "-title") :class "text-lg font-bold"} title]
-     [:button {:type "button" :class "btn btn-ghost btn-sm" :aria-label (str title " close")
-               :_ (str "on click call #" id ".close()")} (icon "x") "Close"]]
+    (dialog-header id title nil)
     (if drawer? [:div {:class "side-drawer-content"} content] content)]
    [:form {:method "dialog" :class "modal-backdrop"}
     [:button {:aria-label (str title " backdrop close")} "Close"]]])
@@ -148,7 +153,9 @@
           [:link {:rel "stylesheet" :href (asset-url "app.css")}]
           [:script {:src "/vendor/htmx.min.js" :defer true}]
           [:script {:src "/vendor/hyperscript.min.js" :defer true}]
-          [:script {:src (asset-url "app.js") :defer true}]]
+          [:script {:src (asset-url "ansi.js") :defer true}]
+          [:script {:src (asset-url "app.js") :defer true}]
+          [:script {:src (asset-url "service-stream.js") :defer true}]]
          [:body {:class "min-h-screen bg-base-200"}
           [:header {:class "border-b border-base-300 bg-base-100"}
            [:div {:class "navbar mx-auto max-w-7xl flex-wrap gap-2 px-4 sm:px-8"}
@@ -202,8 +209,9 @@
 
 (defn status-badge [record]
   (let [[label dot description] (get states (get-in record [:status :health]) (:unknown states))]
-    [:span {:class (if (= :healthy (get-in record [:status :health]))
-                     "badge badge-success badge-soft health-badge"
+    [:span {:class (case (get-in record [:status :health])
+                     :healthy "badge badge-success badge-soft health-badge"
+                     :unhealthy "badge badge-warning badge-soft health-badge"
                      "badge badge-ghost health-badge")
             :title description
             :data-health-result (when (and (not (str/blank? (:health_command record)))
@@ -233,14 +241,46 @@
                                               (service/out-of-control? (:status %)))
                                          services))]]]
       [:div {:class "stat px-5 py-3"}
+       (when (= label "Services")
+         [:div {:class "stat-figure"}
+          [:button {:type "button" :class "btn btn-ghost btn-sm btn-square"
+                    :aria-label "Service URLs" :title "Service URLs"
+                    :aria-haspopup "dialog" :aria-controls "service-urls"
+                    :_ "on click call openSideDrawer(#service-urls)"}
+           (icon "square-arrow-out-up-right")]])
        [:div {:class "stat-title"} label]
        [:div {:class "stat-value text-3xl tabular-nums"}
         (if (and (not= label "Services")
                  (some #(= :loading (get-in % [:status :session])) services))
           "…" value)]])])
 
+(defn session-badge [record]
+  (let [busy? (jobs/busy? (:job record))]
+    [:span {:id (str "service-session-" (:id record))
+            :data-job-version (get-in record [:job :version] 0)
+            :class (str "session-badge "
+                        (cond
+                          busy? "inline-flex h-8 shrink-0 items-center justify-center gap-1 text-xs"
+                          (service/out-of-control? (:status record)) "badge badge-warning badge-soft"
+                          (= :none (get-in record [:status :session])) "badge badge-ghost"
+                          (= :active (get-in record [:status :session]))
+                          "badge badge-success badge-soft"
+                          :else "badge badge-info badge-soft"))
+            :role "status"}
+     (if busy?
+       (list [:span {:class "loading loading-spinner loading-xs" :aria-hidden true}]
+             ({"start" "Starting…" "stop" "Stopping…" "restart" "Restarting…"}
+              (get-in record [:job :action])))
+       (if (service/out-of-control? (:status record))
+         "Out of control"
+         (case (get-in record [:status :session])
+           :active "Session active"
+           :none "No session"
+           "Session unknown")))]))
+
 (defn service-status-labels [record]
-  (let [loading? (= :loading (get-in record [:status :session]))]
+  (let [loading? (and (not (jobs/busy? (:job record)))
+                      (= :loading (get-in record [:status :session])))]
     [:div {:id (str "service-status-" (:id record))
            :data-job-version (get-in record [:job :version] 0)
            :class "service-status-labels" :aria-busy loading?}
@@ -248,26 +288,13 @@
        [:span {:class "flex h-8 items-center justify-center" :role "status"
                :aria-label "Checking service status"}
         [:span {:class "loading loading-spinner loading-sm" :aria-hidden true}]]
-       (list
-        [:span {:class (cond
-                        (service/out-of-control? (:status record)) "badge badge-warning badge-soft"
-                        (= :none (get-in record [:status :session])) "badge badge-ghost"
-                        (= :active (get-in record [:status :session]))
-                        "badge badge-success badge-soft"
-                        :else "badge badge-info badge-soft")}
-         (if (service/out-of-control? (:status record))
-           "Out of control"
-           (case (get-in record [:status :session])
-             :active "Session active"
-             :none "No session"
-             "Session unknown"))]
-        (status-badge record)))]))
+       (list (session-badge record) (status-badge record)))]))
 
 (defn service-notice [record]
   [:div {:id (str "service-notice-" (:id record))
          :data-job-version (get-in record [:job :version] 0)
-         :class "message-slot"}
-   (when (service/out-of-control? (:status record)) (notice service/external-notice false))])
+         :class "service-message"}
+   (when (service/out-of-control? (:status record)) (notice service/external-notice true))])
 
 (defn- control-disabled-reason [record action]
   (let [status (:status record)]
@@ -279,24 +306,36 @@
       (and (= :active (:session status)) (= "start" action)) "Session is already active."
       (and (= :none (:session status)) (= "stop" action)) "No session to stop.")))
 
+(defn service-control-feedback [record]
+  [:div {:id (str "service-control-feedback-" (:id record))
+         :data-job-version (get-in record [:job :version] 0)
+         :class "service-control-feedback"}
+   (when-let [error (get-in record [:job :error])]
+     [:div {:class "alert alert-error alert-soft w-full"
+            :role "alert"
+            :data-control-failure (str (:id record) ":"
+                                       (or (get-in record [:job :request-id])
+                                           (get-in record [:job :version] 0)))}
+      (icon "triangle-exclamation-point")
+      [:span {:class "min-w-0"}
+       (str (case (get-in record [:job :action])
+              "start" "Last start failed"
+              "stop" "Last stop failed"
+              "restart" "Last restart failed"
+              "Last action failed") ": " error)]
+      [:button {:type "button" :class "btn btn-ghost btn-xs btn-square ml-auto shrink-0"
+                :data-dismiss-control-failure true :aria-label "Dismiss action error"
+                :title "Dismiss action error"}
+       (icon "x")]])
+   [:p {:class "alert alert-error alert-soft hidden w-full text-sm"
+        :data-control-error true :role "alert"}]])
+
 (defn service-controls [record]
-  [:div (cond-> {:id (str "service-controls-" (:id record))
+  [:div {:id (str "service-controls-" (:id record))
                  :data-service-control (:id record)
                  :data-job-version (get-in record [:job :version] 0)
                  :class "card-actions justify-end border-t border-base-300 pt-2"}
-          (jobs/busy? (:job record))
-          (assoc :hx-get (str "/services/" (:id record) "/control/state")
-                 :hx-trigger "every 1s" :hx-swap "outerHTML" :hx-sync "this:drop"))
-   [:div {:class "control-feedback"}
-    (when (jobs/busy? (:job record))
-     [:p {:class "flex w-full items-center gap-2 text-sm" :role "status"}
-      [:span {:class "loading loading-spinner loading-sm" :aria-hidden true}]
-      ({"start" "Starting…" "stop" "Stopping…" "restart" "Restarting…"}
-       (get-in record [:job :action]))])
-   (when-let [error (get-in record [:job :error])]
-     [:div {:class "w-full"} (notice error true)])
-   [:p {:class "alert alert-error alert-soft hidden w-full text-sm"
-        :data-control-error true :role "alert"}]]
+   [:div {:class "control-feedback" :aria-hidden true}]
    (for [[action caption] [["start" "Start"] ["stop" "Stop"] ["restart" "Restart"]]
          :let [reason (control-disabled-reason record action)]]
      [:form {:method "post" :action (str "/services/" (:id record) "/" action)
@@ -316,7 +355,9 @@
   (into [tag (assoc attributes :hx-swap-oob "outerHTML")] children))
 
 (defn control-update [record]
-  (seq (cond-> [(service-controls record)]
+  (seq (cond-> [(service-controls record) (out-of-band (service-control-feedback record))]
+         (jobs/busy? (:job record))
+         (conj (out-of-band (session-badge record)))
          (not (jobs/busy? (:job record)))
          (conj (out-of-band (service-status-labels record))
                (out-of-band (service-notice record))))))
@@ -326,27 +367,53 @@
           (mapcat (fn [record]
                     (cond-> [(out-of-band (service-status-labels record))
                              (out-of-band (service-notice record))]
-                      (admin? user) (conj (out-of-band (service-controls record)))))
+                      (admin? user) (conj (out-of-band (service-controls record))
+                                          (out-of-band (service-control-feedback record)))))
                   services)))
+
+(defn service-urls-drawer [services]
+  (side-drawer "service-urls" "Service URLs"
+    (let [linked-services (remove #(str/blank? (:service_url %)) services)]
+      (if (seq linked-services)
+        [:ul {:class "divide-y divide-base-300"}
+         (for [record linked-services]
+           [:li
+            [:a {:href (:service_url record) :target "_blank" :rel "noopener noreferrer"
+                 :class (str "flex min-w-0 items-center gap-3 rounded-box p-3 "
+                             "hover:bg-base-200 focus-visible:outline-2")}
+             [:span {:class "min-w-0 flex-1 space-y-1"}
+              [:span {:class "block break-all font-semibold"} (:name record)]
+              [:span {:class "block break-all text-sm"} (:service_url record)]]
+             (icon "square-arrow-out-up-right")]])]
+        [:p {:class "py-3 text-sm"} "No service URLs configured."]))))
 
 (defn service-list [user services]
   [:section#service-list {:hx-get "/services" :hx-trigger "serviceUpdated from:body"
                           :hx-swap "outerHTML" :hx-sync
                           "this:replace"
                           :class "space-y-4"}
-   [:div {:hx-get "/service-status" :hx-trigger "load, every 10s" :hx-swap "none"
-          :hx-sync "#service-list:drop" :hidden true}]
+   [:p#service-stream-status {:class "hidden text-sm" :role "status" :aria-live "polite"}]
    (service-stats services)
+   (service-urls-drawer services)
    (if (empty? services)
      [:div {:class "card border border-dashed border-base-300 bg-base-100"}
       [:div {:class "card-body items-center py-8 text-center"}
        [:h2 {:class "card-title"} (icon "server") "No services yet"]]]
      [:div {:class "grid items-start gap-5 lg:grid-cols-2"}
       (for [record services]
-        [:article {:class "card min-w-0 border border-base-300 bg-base-100 shadow-sm"}
+        [:article {:class "card min-w-0 border border-base-300 bg-base-100 shadow-sm"
+                   :data-service-card (:id record)}
          [:div {:class "card-body gap-3 p-5"}
+          (service-notice record)
+          (when (admin? user) (service-control-feedback record))
           [:div {:class "flex flex-col items-stretch gap-3 sm:flex-row"}
-           [:h2 {:class "card-title min-w-0 flex-1 break-all"} (:name record)]
+           [:div {:class "flex min-w-0 flex-1 items-center gap-2"}
+            (when-not (str/blank? (:service_url record))
+              [:a {:href (:service_url record) :target "_blank" :rel "noopener noreferrer"
+                   :class "btn btn-ghost btn-sm btn-square shrink-0" :title (:service_url record)
+                   :aria-label (str "Open " (:name record) " (opens in a new tab)")}
+               (icon "globe")])
+            [:h2 {:class "card-title min-w-0 break-all"} (:name record)]]
            [:div {:class "ml-auto flex max-w-full flex-wrap items-center justify-end gap-2"}
             (service-status-labels record)
             (when (admin? user)
@@ -359,28 +426,16 @@
                (icon "settings")])]]
           [:p {:class "break-all font-mono text-xs"} (:working_dir record)]
           [:div {:class "flex items-center gap-2"}
-           [:p {:class "shrink-0 text-xs"}
+           [:span {:class "shrink-0 text-xs"}
             "psmux session: "
             [:code {:class "font-mono"} (service/session-name record)]]
-           (when (str/blank? (:service_url record))
-             [:div {:class "min-w-0 flex-1"} (service-notice record)])]
-          (when-not (str/blank? (:service_url record))
-            [:div {:class "flex items-center gap-2"}
-             [:a {:href (:service_url record) :target "_blank" :rel "noopener noreferrer"
-                  :class "btn btn-ghost btn-sm shrink-0" :title (:service_url record)
-                  :aria-label (str "Open " (:name record) " (opens in a new tab)")}
-              (icon "square-arrow-out-up-right") "Open service"]
-             [:div {:class "min-w-0 flex-1"} (service-notice record)]])
-          (when (admin? user)
-            [:button {:type "button" :class "btn btn-outline btn-sm self-start"
-                      :data-service-commands true :data-service-name (:name record)
-                      :data-stop-mode (if (= "interrupt" (:stop_mode record))
-                                        "Interrupt (Ctrl+C)" "Run stop command")
-                      :data-start-command (:start_command record)
-                      :data-stop-command (:stop_command record)
-                      :data-health-command (:health_command record)
-                      :aria-haspopup "dialog" :aria-controls "service-commands"}
-             (icon "terminal") "View commands"])
+           (when (admin? user)
+             [:button {:type "button" :class "btn btn-ghost btn-sm btn-square shrink-0"
+                       :data-service-attach (:attach-command record)
+                       :data-service-name (:name record)
+                       :aria-label "Attach command" :title "Attach command"
+                       :aria-haspopup "dialog" :aria-controls "service-attach"}
+              (icon "code")])]
           (when (admin? user)
             [:button {:type "button" :class "btn btn-ghost btn-sm self-start"
                       :data-service-logs (str "/services/" (:id record) "/logs/content")
@@ -444,43 +499,53 @@
 
 (defn edit-service-form [record error]
   [:div
-   (message-slot error true)
    [:form {:method "post" :action (str "/services/" (:id record) "/settings/edit")
            :hx-post (str "/services/" (:id record) "/settings/edit")
            :hx-target "#edit-service-content" :hx-disabled-elt "find button[type=submit]"
-           :class "grid gap-3"}
+           :class "grid gap-2"}
     (csrf)
     (service-fields "edit-" record)
+    (message-slot error true)
     [:div {:class "modal-action"}
      [:button {:type "button" :class "btn btn-ghost"
                :_ "on click call #edit-service.close()"} "Cancel"]
      [:button {:type "submit" :class "btn btn-primary"} "Apply changes"]]]])
 
 (defn logs-dialog []
-  (side-drawer "service-logs" "Service logs"
-         [:div {:class "logs-content"}
-          [:p#logs-service-name {:class "font-semibold break-all"}]
-          [:div {:class "flex h-8 items-center gap-3 text-sm"}
-           [:label {:class "label shrink-0 cursor-pointer gap-2"}
-            [:input#logs-follow {:type "checkbox" :class "checkbox checkbox-sm" :checked true}]
-            "Auto-scroll"]
-           [:p#logs-status {:class "max-h-8 min-w-0 flex-1 overflow-auto text-sm empty:hidden"
-                            :role "status" :aria-live "polite"}]]
-          [:pre#logs-output {:class (str "min-h-0 overflow-auto rounded-box bg-base-200 p-3 "
-                                        "whitespace-pre-wrap break-all font-mono text-xs")
-                            :tabindex 0 :aria-label "Service log output" :aria-live "off"}]]))
+  [:dialog#service-logs {:class "logs-panel border-t border-base-300 bg-base-100 p-4 shadow-xl"
+                        :aria-labelledby "service-logs-title"}
+   [:div#logs-resize {:role "separator" :tabindex 0 :aria-orientation "horizontal"
+                      :aria-label "Resize log panel" :aria-controls "service-logs"}]
+   (dialog-header "service-logs" "Service logs"
+     [:button#logs-fullscreen {:type "button" :class "btn btn-ghost btn-sm"
+                              :aria-pressed false :aria-controls "service-logs"}
+      [:span {:data-logs-expand true} (icon "maximize")]
+      [:span {:data-logs-restore true :hidden true} (icon "minimize")]
+      [:span#logs-fullscreen-label "Full screen"]])
+   [:div {:class "logs-content"}
+    [:p#logs-service-name {:class "font-semibold break-all"}]
+    [:div {:class "flex h-8 items-center gap-3 text-sm"}
+     [:label {:class "label shrink-0 cursor-pointer gap-2"}
+      [:input#logs-follow {:type "checkbox" :class "checkbox checkbox-sm" :checked true}]
+      "Auto-scroll"]
+     [:p#logs-status {:class "max-h-8 min-w-0 flex-1 overflow-auto text-sm empty:hidden"
+                     :role "status" :aria-live "polite"}]]
+    [:pre#logs-output {:class (str "min-h-0 overflow-auto rounded-box bg-base-200 p-3 "
+                                  "whitespace-pre-wrap break-all font-mono text-xs")
+                      :tabindex 0 :aria-label "Service log output" :aria-live "off"}]]
+   [:p {:class "mt-2 text-right text-xs"} "Maximum lines: 200"]])
 
-(defn commands-drawer []
-  (side-drawer "service-commands" "Service commands"
-         [:div {:class "space-y-5"}
-          [:p#commands-service-name {:class "font-semibold break-all"}]
-          [:dl {:class "space-y-5"}
-           (for [[key label] [["stopMode" "Stop mode"] ["startCommand" "Start"]
-                              ["stopCommand" "Stop"] ["healthCommand" "Health check"]]]
-             [:div
-              [:dt {:class "text-sm font-semibold"} label]
-              [:dd {:class "mt-2 whitespace-pre-wrap break-all font-mono text-sm"
-                    :data-command-value key}]])]]))
+(defn attach-drawer []
+  (side-drawer "service-attach" "Attach command"
+    [:div {:class "space-y-3"}
+     [:p#attach-service-name {:class "font-semibold break-all"}]
+     [:label {:class "fieldset-label" :for "attach-command"} "PowerShell"]
+     [:textarea#attach-command {:class "textarea w-full resize-none font-mono text-sm"
+                                :readonly true :rows 4 :spellcheck false}]
+     [:div {:class "flex items-center gap-3"}
+      [:button#attach-copy {:type "button" :class "btn btn-outline btn-sm shrink-0"}
+       (icon "copy") "Copy command"]
+      [:p#attach-copy-status {:class "min-h-5 text-sm" :role "status" :aria-live "polite"}]]]))
 
 (defn dashboard [user services message]
   (layout user "Services"
@@ -496,7 +561,7 @@
            (service-list user services)
            (installation-footer)
            (when (admin? user) (logs-dialog))
-           (when (admin? user) (commands-drawer))
+           (when (admin? user) (attach-drawer))
            (when (admin? user) (modal "new-service" "Add service" (service-form)))
            (when (admin? user)
              (modal "edit-service" "Edit service"

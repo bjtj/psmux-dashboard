@@ -6,12 +6,17 @@
             [psmux-dashboard.logs :as logs]
             [psmux-dashboard.jobs :as jobs]
             [psmux-dashboard.service :as service]
+            [psmux-dashboard.stream :as stream]
             [psmux-dashboard.views :as views]
             [reitit.ring :as ring]
             [ring.middleware.defaults :refer [wrap-defaults site-defaults]]
             [ring.middleware.session.memory :refer [memory-store]]
+            [ring.middleware.anti-forgery :refer [*anti-forgery-token*]]
+            [ring.websocket :as ws]
             [ring.util.response :as response])
   (:import [java.sql SQLException]
+           [java.net URI]
+           [java.util UUID]
            [java.util.concurrent Callable Executors Future]))
 
 (defn page [body]
@@ -36,6 +41,7 @@
 (defn- pending-services [ds config]
   (mapv (fn [record]
           (assoc record :job (jobs/snapshot config (:id record))
+                 :attach-command (service/attach-command config record)
                  :status {:session :loading
                           :health (if (str/blank? (:health_command record))
                                     :not-configured :loading)}))
@@ -60,6 +66,54 @@
                               (reify Callable (call [_] (check)))))
                           records)]
           (mapv #(.get ^Future %) (.invokeAll executor tasks)))))))
+
+(defn stream-health [ds config]
+  (service-states ds config))
+
+(defn stream-records [ds config cached]
+  (let [by-id (into {} (map (juxt :id identity)) cached)]
+    (mapv (fn [record]
+            (let [previous (get by-id (:id record))
+                  job (jobs/snapshot config (:id record))
+                  fresh? (and (= record (dissoc previous :status :job))
+                              (= (:version job) (get-in previous [:job :version])))
+                  status (if fresh? (:status previous)
+                             (or (:status job)
+                                 {:session :loading
+                                  :health (if (str/blank? (:health_command record))
+                                            :not-configured :loading)}))]
+              (assoc record :job job :status status)))
+          (db/services ds))))
+
+(defn stream-markup [user records csrf]
+  (binding [*anti-forgery-token* csrf]
+    (views/html (views/service-status-updates user records))))
+
+(defn same-origin? [request]
+  (try
+    (let [origin (URI. (get-in request [:headers "origin"] ""))
+          expected (URI. (str (name (:scheme request)) "://"
+                               (get-in request [:headers "host"])))
+          port #(if (= -1 (.getPort ^URI %))
+                  (if (= "https" (.getScheme ^URI %)) 443 80) (.getPort ^URI %))]
+      (and (#{"http" "https"} (.getScheme origin))
+           (= (.getScheme origin) (.getScheme expected))
+           (= (.getHost origin) (.getHost expected))
+           (= (port origin) (port expected))
+           (nil? (.getUserInfo origin))
+           (str/blank? (.getPath origin))))
+    (catch Exception _ false)))
+
+(defn- stream-user [ds request]
+  (when (stream/valid-session? (:session request))
+    (db/user-by-id ds (get-in request [:session :user-id]))))
+
+(defn- stream-response [ds config request]
+  (cond
+    (not (stream-user ds request)) (assoc (page "Authentication required.") :status 401)
+    (not (same-origin? request)) (assoc (page "Origin not allowed.") :status 403)
+    (not (ws/upgrade-request? request)) (assoc (page "WebSocket upgrade required.") :status 426)
+    :else {::ws/listener (stream/listener ds config (:session request) *anti-forgery-token*)}))
 
 (defn- mutation [url f]
   (try (f)
@@ -125,11 +179,22 @@
                                         (or password "")
                                         (or (:password_hash user) dummy-hash))]
                             (if (and user valid?)
-                              (assoc (redirect "/") :session (with-meta {:user-id (:id user)}
+                              (assoc (redirect "/") :session (with-meta
+                                                               {:user-id (:id user)
+                                                                :stream-id (str (UUID/randomUUID))
+                                                                :stream-expires
+                                                                (+ (System/currentTimeMillis)
+                                                                   28800000)}
                                                                {:recreate true}))
                               (assoc (page (views/login "Invalid username or password.")) :status
                                      401))))}]
-       ["/logout" {:post (fn [_] (assoc (redirect "/login") :session nil))}]
+       ["/logout" {:post (fn [r]
+                          (stream/revoke! (:session r))
+                          (assoc (redirect "/login") :session nil))}]
+       ["/service-stream" {:get #(stream-response ds config %)}]
+       ["/service-stream/auth" {:get #(if (stream-user ds %)
+                                       {:status 204 :headers {} :body ""}
+                                       (assoc (page "Authentication required.") :status 401))}]
        ["/" {:get (protect (fn [r] (page (views/dashboard (:user r) (pending-services ds config)
                                                           (:flash r)))))}]
        ["/directories"
@@ -200,7 +265,7 @@
                       (let [job (jobs/submit! config id (get-in r [:path-params :action])
                                               #(db/service ds id))]
                         (assoc (page (views/html
-                                      (views/service-controls {:id id :job job}))) :status 202))
+                                      (views/control-update {:id id :job job}))) :status 202))
                       (catch clojure.lang.ExceptionInfo e
                         (if-let [status (:status (ex-data e))]
                           (assoc (page (views/html (views/notice (.getMessage e) true)))

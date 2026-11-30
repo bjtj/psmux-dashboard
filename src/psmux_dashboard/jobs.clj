@@ -2,7 +2,8 @@
       :clojure.tools.namespace.repl/unload false}
  psmux-dashboard.jobs
   "Stable job state and locks. Resolve reloadable application code only inside the read lock."
-  (:import [java.util.concurrent ThreadPoolExecutor TimeUnit ArrayBlockingQueue ThreadFactory]
+  (:import [java.util UUID]
+           [java.util.concurrent ThreadPoolExecutor TimeUnit ArrayBlockingQueue ThreadFactory]
            [java.util.concurrent.locks ReentrantReadWriteLock]))
 
 (defonce scopes (atom {}))
@@ -66,7 +67,8 @@
                       (throw (ex-info "Service not found." {:status 404})))
            entries (:entries (runtime config))
            previous (get @entries id)
-           job {:phase :running :action action :version (inc (get previous :version 0))}]
+           job {:phase :running :action action :request-id (str (UUID/randomUUID))
+                :version (inc (get previous :version 0))}]
        (swap! entries assoc id job)
        (try
          (.execute executor ^Runnable (bound-fn [] (run-job! config record action)))

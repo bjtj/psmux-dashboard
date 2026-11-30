@@ -6,8 +6,9 @@ const nodes = JSON.parse(await readFile(new URL("icon-nodes.json", packageRoot),
 const { version } = JSON.parse(await readFile(new URL("package.json", packageRoot), "utf8"));
 const names = [
   "activity", "arrow-left", "arrow-up", "circle-check", "circle-question-mark", "circle-stop",
+  "code", "copy", "globe",
   "folder", "folder-open", "hard-drive", "info", "log-in", "log-out", "monitor", "moon", "play", "plus",
-  "refresh-cw", "rotate-cw", "server", "settings",
+  "maximize", "minimize", "refresh-cw", "rotate-cw", "server", "settings",
   "square", "square-arrow-out-up-right", "sun", "terminal",
   "triangle-exclamation-point", "user-plus", "users", "x",
 ];

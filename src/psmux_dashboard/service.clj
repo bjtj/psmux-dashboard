@@ -8,6 +8,11 @@
 
 (defn session-name [service] (str "svc-" (:id service)))
 
+(defn attach-command [config record]
+  (let [quote-arg #(str "'" (str/replace % "'" "''") "'")]
+    (str "& " (quote-arg (:psmux config)) " -L " (quote-arg (:namespace config))
+         " attach -t " (quote-arg (session-name record)))))
+
 (defn- psmux [config & args]
   (into [(:psmux config) "-L" (:namespace config)] args))
 

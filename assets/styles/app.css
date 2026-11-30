@@ -39,6 +39,22 @@
 .control-feedback .alert > span {
   overflow-wrap: anywhere;
 }
+.service-message:empty { display: none; }
+.service-control-feedback { display: contents; }
+.service-message .alert,
+.service-control-feedback .alert {
+  padding: 0.5rem;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.service-message .alert { grid-template-columns: auto minmax(0, 1fr); }
+.service-control-feedback [data-control-failure] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+}
 .service-status-labels {
   display: flex;
   align-items: center;
@@ -58,6 +74,10 @@
   font-size: 0.75rem;
   text-align: center;
 }
+.service-status-labels > .session-badge {
+  width: auto;
+  padding-inline: 0.375rem;
+}
 [data-status-age] {
   display: inline-block;
   padding: 0;
@@ -76,10 +96,14 @@
   }
 }
 #edit-service .modal-box {
-  height: min(44rem, 85dvh);
-  overflow-y: scroll;
-  scrollbar-gutter: stable;
+  height: auto;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  scrollbar-gutter: auto;
 }
+#edit-service .message-slot:empty { display: none; }
+#edit-service .message-slot { height: auto; overflow: visible; }
+#edit-service .modal-action { margin-top: 1.5rem; }
 
 #directory-picker .modal-box {
   height: min(32rem, 85dvh);
@@ -161,10 +185,45 @@
   [data-service-control] .control-feedback { min-width: 0; }
 }
 
+.logs-panel {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 50;
+  width: 100%;
+  max-width: none;
+  height: var(--logs-panel-height, min(28rem, 60dvh));
+  max-height: max(0px, calc(100dvh - 48px));
+  margin: 0;
+  overflow: hidden;
+  color: inherit;
+}
+.logs-panel[open] {
+  display: flex;
+  flex-direction: column;
+}
+.logs-panel > :not(.logs-content) { flex: none; }
+.logs-panel.logs-fullscreen { height: 100dvh; max-height: 100dvh; }
+#logs-resize {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+#logs-resize:hover,
+#logs-resize:focus-visible { background: var(--color-primary); }
+.logs-panel.logs-fullscreen #logs-resize { display: none; }
+:root:has(.logs-panel.logs-fullscreen[open]) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.logs-panel.logs-fullscreen #logs-output { overscroll-behavior: contain; }
+#logs-fullscreen { min-width: 8rem; }
 .logs-content {
   display: grid;
   grid-template-rows: auto 2rem minmax(0, 1fr);
   gap: 1rem;
-  height: 100%;
+  flex: 1;
   min-height: 0;
 }

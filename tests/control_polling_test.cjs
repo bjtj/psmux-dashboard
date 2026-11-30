@@ -7,6 +7,7 @@ test('pending actions disable all buttons and stale swaps cannot unlock them', (
   const handlers = {};
   const buttons = [{ disabled: false }, { disabled: false }, { disabled: false }];
   const error = { classList: { add() {}, remove() {} } };
+  const feedback = { querySelector: () => error };
   const current = {
     id: 'service-controls-1', dataset: { jobVersion: '2', serviceControl: '1' },
     querySelectorAll: () => buttons, querySelector: () => error,
@@ -20,7 +21,7 @@ test('pending actions disable all buttons and stale swaps cannot unlock them', (
   const context = vm.createContext({
     document: {
       addEventListener: (name, callback) => { handlers[name] = callback; },
-      getElementById: () => current,
+      getElementById: id => id === 'service-control-feedback-1' ? feedback : current,
     },
     htmx: { ajax: (...args) => requests.push(args) },
   });
@@ -47,11 +48,23 @@ test('pending actions disable all buttons and stale swaps cannot unlock them', (
   handlers['htmx:afterRequest']({ detail: { elt: form, xhr, failed: false } });
   assert.equal(swap(2), false, 'late poll cannot replace newer server state');
   assert.equal(swap(4), true, 'completion can restore normal control rules');
+  const delayedStatus = { detail: {
+    shouldSwap: true,
+    target: {
+      id: 'service-status-1', dataset: { jobVersion: '2' },
+      querySelector: () => ({ dataset: { jobVersion: '3' } }),
+    },
+    fragment: { firstElementChild: { dataset: { jobVersion: '2' } } },
+  } };
+  handlers['htmx:oobBeforeSwap'](delayedStatus);
+  assert.equal(delayedStatus.detail.shouldSwap, false,
+    'an older status poll cannot overwrite the newly swapped progress badge');
   handlers['htmx:beforeRequest']({ detail: { elt: form, xhr } });
   handlers['htmx:afterRequest']({ detail: { elt: form, xhr, failed: true } });
   assert.equal(requests.length, 1);
   assert.equal(requests[0][0], 'GET', 'lost responses must never retry the mutation');
   assert.equal(requests[0][1], '/services/1/control/state');
+  assert.equal(error.textContent, 'Unable to confirm the action. Checking service status…');
 });
 
 
