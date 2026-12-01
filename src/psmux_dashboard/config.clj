@@ -47,6 +47,7 @@
      :shell (get values "PSMUX_SHELL" "pwsh")
      :namespace (get values "PSMUX_NAMESPACE" "psmux-dashboard")
      :service-log-dir (get values "SERVICE_LOG_DIR" "logs/services")
+     :session-key-file (get values "DASHBOARD_SESSION_KEY_FILE" "data/session.key")
      :timeout-ms 10000
      :control-lock (Object.)
      :secure-cookie? (= "true" secure)}))

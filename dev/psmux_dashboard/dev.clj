@@ -8,8 +8,7 @@
             [clojure.tools.namespace.reload :as namespace-reload]
             [clojure.tools.namespace.repl :as namespaces]
             [nextjournal.beholder :as beholder]
-            [ring.adapter.jetty :as jetty]
-            [ring.middleware.session.memory :refer [memory-store]])
+            [ring.adapter.jetty :as jetty])
   (:import [java.util.concurrent ScheduledThreadPoolExecutor TimeUnit Future]
            [java.util.concurrent.locks ReentrantReadWriteLock]))
 
@@ -118,9 +117,8 @@
           ;; Establish the dependency graph before accepting requests.
            (let [result (refresh-code!)]
              (when-not (= :ok result) (throw result)))
-           (let [settings (assoc (or settings-override ((requiring-resolve
-                                                         'psmux-dashboard.core/config)))
-                                 :session-store (memory-store))
+           (let [settings (or settings-override ((requiring-resolve
+                                                  'psmux-dashboard.core/config)))
                  context ((requiring-resolve 'psmux-dashboard.core/create-context!) settings)
                  system (merge context
                                {:application (atom {:status :starting})

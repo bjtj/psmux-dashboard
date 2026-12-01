@@ -56,6 +56,48 @@
     (is (= 303 (:status (handler {:request-method :get :uri "/users" :headers {"cookie"
                                                                                cookie}}))))))
 
+(deftest expired-login-form-recovers-with-a-fresh-token
+  (let [ds (database)
+        _ (db/create-user! ds "admin" "long-password-123" "admin")
+        handler (web/app ds (config/build-config {}))
+        token-of #(second (re-find
+                           #"name=\"__anti-forgery-token\"[^>]*value=\"([^\"]+)\"" (:body %)))
+        get-login #(handler {:request-method :get :uri "/login" :headers {"cookie" %}})
+        submit (fn [cookie token]
+                 (handler {:request-method :post :uri "/login"
+                           :headers {"cookie" cookie "content-type"
+                                     "application/x-www-form-urlencoded"}
+                           :body (java.io.ByteArrayInputStream.
+                                   (.getBytes
+                                     (str "username=admin&password=long-password-123"
+                                          "&__anti-forgery-token="
+                                          (java.net.URLEncoder/encode token "UTF-8")) "UTF-8"))}))]
+    (doseq [scenario [:expired-cookie :stale-token :missing-token]]
+      (let [original (get-login "")
+            old-token (token-of original)
+            failed (submit (if (= scenario :expired-cookie) "" (response-cookie original))
+                           (case scenario :stale-token "stale" :missing-token "" old-token))
+            refreshed (get-login (response-cookie failed))
+            fresh-token (token-of refreshed)
+            cookie (response-cookie refreshed)]
+        (is (= 303 (:status failed)))
+        (is (= "/login" (get-in failed [:headers "Location"])))
+        (is (= "no-store" (get-in failed [:headers "Cache-Control"])))
+        (is (= 200 (:status refreshed)))
+        (is (str/includes? (:body refreshed)
+                           "The login form has expired. Please sign in again."))
+        (is (seq fresh-token))
+        (is (not= old-token fresh-token))
+        (is (not (str/includes? (:body refreshed) "long-password-123")))
+        (is (not (str/includes? (:body (get-login cookie)) "The login form has expired.")))
+        (let [signed-in (submit cookie fresh-token)]
+          (is (= 303 (:status signed-in)))
+          (is (= "/" (get-in signed-in [:headers "Location"])))
+          (is (= 200 (:status (handler {:request-method :get :uri "/users"
+                                       :headers {"cookie" (response-cookie signed-in)}})))))))
+    (is (= 403 (:status (handler {:request-method :post :uri "/services" :headers {}}))))
+    (is (empty? (db/services ds)))))
+
 (deftest password-hashing
   (let [hash (auth/hash-password "correct-password")]
     (is (auth/valid-password? "correct-password" hash))
@@ -140,9 +182,9 @@
           (is (= 403 (:status (handler (assoc request :uri uri :request-method :post))))))
         (is (= 200 (:status (handler (assoc request :uri "/users" :session {:user-id
                                                                             admin-id})))))))
-    (testing "all POST requests require a CSRF token"
+    (testing "login without a CSRF token returns to the login form"
       (let [handler (web/app ds config)]
-        (is (= 403 (:status (handler {:request-method :post :uri "/login" :headers {}}))))))))
+        (is (= 303 (:status (handler {:request-method :post :uri "/login" :headers {}}))))))))
 
 (deftest optional-service-commands
   (let [ds (database)

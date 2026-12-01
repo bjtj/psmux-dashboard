@@ -438,7 +438,7 @@
               (icon "code")])]
           (when (admin? user)
             [:button {:type "button" :class "btn btn-ghost btn-sm self-start"
-                      :data-service-logs (str "/services/" (:id record) "/logs/content")
+                      :data-service-logs (:id record)
                       :data-service-name (:name record)}
              (icon "terminal") "Logs"])
           (when (admin? user) (service-controls record))]])])])

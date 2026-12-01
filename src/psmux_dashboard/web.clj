@@ -6,11 +6,11 @@
             [psmux-dashboard.logs :as logs]
             [psmux-dashboard.jobs :as jobs]
             [psmux-dashboard.service :as service]
+            [psmux-dashboard.session :as session]
             [psmux-dashboard.stream :as stream]
             [psmux-dashboard.views :as views]
             [reitit.ring :as ring]
             [ring.middleware.defaults :refer [wrap-defaults site-defaults]]
-            [ring.middleware.session.memory :refer [memory-store]]
             [ring.middleware.anti-forgery :refer [*anti-forgery-token*]]
             [ring.websocket :as ws]
             [ring.util.response :as response])
@@ -27,6 +27,14 @@
 (defn redirect [url] (response/redirect url 303))
 
 (defn- notice [url message] (assoc (redirect url) :flash message))
+
+(defn- csrf-error [request]
+  (if (and (= :post (:request-method request)) (= "/login" (:uri request)))
+    (assoc (redirect "/login")
+           :headers {"Location" "/login" "Cache-Control" "no-store"}
+           :session (dissoc (:session request) :ring.middleware.anti-forgery/anti-forgery-token)
+           :flash {:login-expired true})
+    (assoc (page "Invalid anti-forgery token") :status 403)))
 
 (defn- require-user [ds handler admin-only?]
   (fn [request]
@@ -88,6 +96,14 @@
 (defn stream-markup [user records csrf]
   (binding [*anti-forgery-token* csrf]
     (views/html (views/service-status-updates user records))))
+
+(defn stream-logs [ds config user id]
+  (cond
+    (not= "admin" (:role user)) ["forbidden" "Administrator access required."]
+    (not (db/service ds id)) ["missing" "Service not found."]
+    :else (try ["data" (logs/tail config id)]
+               (catch java.io.IOException _
+                 ["error" "Logs are temporarily unavailable. Retrying shortly."]))))
 
 (defn same-origin? [request]
   (try
@@ -171,7 +187,10 @@
         dummy-hash (auth/hash-password "unused-placeholder-password")]
     (ring/ring-handler
      (ring/router
-      [["/login" {:get (fn [_] (page (views/login nil)))
+      [["/login" {:get (fn [request]
+                        (page (views/login
+                                (when (get-in request [:flash :login-expired])
+                                  "The login form has expired. Please sign in again."))))
                   :post (fn [request]
                           (let [{:strs [username password]} (:params request)
                                 user (db/user-by-name ds username)
@@ -279,8 +298,10 @@
 (defn app [ds config]
   (let [handler (wrap-defaults (routes ds config)
                                (-> site-defaults
+                                   (assoc-in [:security :anti-forgery]
+                                             {:error-handler csrf-error})
                                    (assoc-in [:session :store] (or (:session-store config)
-                                                                   (memory-store)))
+                                                                   (session/session-store)))
                                    (assoc-in [:params :keywordize] false)
                                    (assoc-in [:session :cookie-attrs :same-site] :strict)
                                    (assoc-in [:session :cookie-attrs :http-only] true)

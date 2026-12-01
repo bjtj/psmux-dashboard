@@ -9,6 +9,7 @@
   let connected = false;
 
   function connectionState(ready) {
+    if (connected !== ready) logConnectionState(ready);
     connected = ready;
     const status = document.getElementById("service-stream-status");
     if (status) {
@@ -59,10 +60,14 @@
     try { current = new WebSocket(url); } catch { retry(); return; }
     socket = current;
     armWatchdog(current);
+    current.onopen = () => {
+      if (socket === current && !stopped) current.send(logSubscriptionMessage());
+    };
     current.onmessage = event => {
       if (socket !== current || stopped) return;
       armWatchdog(current);
       if (event.data === "heartbeat") return;
+      if (event.data.startsWith("log:")) { receiveServiceLogs(event.data); return; }
       const target = document.getElementById("service-list");
       if (!target) return;
       htmx.swap(target, event.data, { swapStyle: "none" });
@@ -85,6 +90,9 @@
     if (event.detail.target?.id !== "service-list" || !event.detail.xhr) return;
     connectionState(connected);
     if (socket?.readyState === WebSocket.OPEN) socket.send("refresh");
+  });
+  document.addEventListener("service-log-subscription", () => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(logSubscriptionMessage());
   });
   window.addEventListener("pagehide", () => {
     stopped = true;

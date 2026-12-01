@@ -45,6 +45,10 @@ The stable supervisor in `dev/` preserves settings and sessions across refreshes
 application Vars afresh there; never retain aliases to reloadable namespaces. Environment,
 dependency, schema, and supervisor edits require a process restart.
 
+Login sessions use encrypted cookies with an eight-hour expiry. `session.clj` initializes a
+persistent random key in ignored `data/session.key` (override with `DASHBOARD_SESSION_KEY_FILE`).
+Never commit this key. Preserve the key across restarts and validate expiry for HTTP and WebSocket.
+
 ## Coding Style & Naming Conventions
 
 Use two-space indentation, kebab-case function and namespace names, and underscore-separated
@@ -106,11 +110,13 @@ Startup shortcut registration is explicit and per-user; do not register it as pa
 ## Service Logs
 
 `logs.clj` reads bounded tails; `resources/service-runner.ps1` captures future managed launches.
-Keep log endpoints administrator-only and render output as text. Poll only while the modal is open.
+Keep log endpoints and WebSocket subscriptions administrator-only and render output as text.
+Subscribe through the status WebSocket only while the log panel is open; stop reads on unsubscribe.
+Check bounded tails every 500 ms and send only changes. Resume subscriptions after reconnecting.
 Store logs under ignored `logs/services/` (override with `SERVICE_LOG_DIR`). Retain four files of
 256 KiB per service and serve at most 200 lines within a 64 KiB read budget. Never start services
 in tests. Run `pwsh -NoProfile -File tests/service_runner_test.ps1` for capture and rotation,
-and `node --test tests/log_polling_test.cjs` for polling lifecycle checks.
+and `node --test tests/log_polling_test.cjs` for log subscription and panel lifecycle checks.
 
 
 ## Background Service Controls

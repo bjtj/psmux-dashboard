@@ -4,6 +4,7 @@
             [psmux-dashboard.config :as config]
             [psmux-dashboard.db :as db]
             [psmux-dashboard.jobs :as jobs]
+            [psmux-dashboard.logs :as logs]
             [psmux-dashboard.service :as service]
             [psmux-dashboard.stream :as stream]
             [psmux-dashboard.web :as web]
@@ -52,6 +53,12 @@
            {:version 3 :phase :finished :status {:session :none :health :not-configured}})
     (is (= :none (get-in (first (web/stream-records ds settings [old])) [:status :session])))))
 
+(deftest logs-require-admin-and-an-existing-service
+  (let [ds (database) settings (config/build-config {})]
+    (with-redefs [logs/tail (fn [& _] (throw (AssertionError. "Must not read logs")))]
+      (is (= "forbidden" (first (web/stream-logs ds settings {:role "user"} 1))))
+      (is (= "missing" (first (web/stream-logs ds settings {:role "admin"} 1)))))))
+
 (defn- request! [client url method body]
   (let [builder (HttpRequest/newBuilder (URI. url))]
     (when (= method "POST")
@@ -79,8 +86,11 @@
         id (:id (first (db/services ds)))
         queue (LinkedBlockingQueue.)
         closed (promise)
-        text (StringBuilder.)]
-    (with-redefs [service/status (constantly {:session :active :health :not-configured})]
+        text (StringBuilder.)
+        log-text (atom "한글 ── \u001b[31mred\u001b[0m <script>text</script>")
+        reads (atom 0)]
+    (with-redefs [service/status (constantly {:session :active :health :not-configured})
+                  logs/tail (fn [_ _] (swap! reads inc) @log-text)]
       (let [server (jetty/run-jetty (web/app ds settings)
                                     {:host "127.0.0.1" :port 0 :join? false})
             port (.getLocalPort (first (.getConnectors server)))
@@ -122,6 +132,18 @@
                    {:phase :finished :action "restart" :version 2 :error "Mock failure"
                     :status {:session :active :health :not-configured}})
             (is (string? (await-message queue #"Last restart failed: Mock failure")))
+            (is (zero? @reads) "Closed log panels never read files")
+            (.get (.sendText socket (str "logs:" id ":1") true) 5 TimeUnit/SECONDS)
+            (is (= (str "log:1:" id "\ndata\n" @log-text)
+                   (await-message queue #"^log:")))
+            (reset! log-text "new log line")
+            (is (= (str "log:1:" id "\ndata\nnew log line")
+                   (await-message queue #"new log line")))
+            (.get (.sendText socket "logs:stop" true) 5 TimeUnit/SECONDS)
+            (Thread/sleep 650)
+            (let [before @reads]
+              (Thread/sleep 650)
+              (is (= before @reads) "Unsubscribing stops file reads"))
             (request! client (str base "/logout") "POST"
                       (str "__anti-forgery-token="
                            (java.net.URLEncoder/encode (csrf (.body page)) "UTF-8")))

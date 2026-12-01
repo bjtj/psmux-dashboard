@@ -1,6 +1,7 @@
 (ns psmux-dashboard.core
   (:require [psmux-dashboard.config :as configuration]
             [psmux-dashboard.db :as db]
+            [psmux-dashboard.session :as session]
             [psmux-dashboard.web :as web]
             [ring.adapter.jetty :as jetty]))
 
@@ -8,7 +9,10 @@
   @configuration/settings)
 
 (defn create-context! [config]
-  (let [ds (db/init! (:database-url config))]
+  (let [config (update config :session-store
+                       #(or % (session/session-store
+                                (session/persistent-key! (:session-key-file config)))))
+        ds (db/init! (:database-url config))]
     (db/bootstrap! ds (:admin-user config) (:admin-password config))
     {:config config :ds ds}))
 

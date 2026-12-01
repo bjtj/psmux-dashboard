@@ -6,6 +6,7 @@ const vm = require('node:vm');
 function setup(authStatus = 204) {
   const sockets = [];
   const swaps = [];
+  const logs = [];
   const timers = new Map();
   const handlers = {};
   const button = { disabled: false };
@@ -22,6 +23,8 @@ function setup(authStatus = 204) {
   }
   const context = vm.createContext({
     WebSocket: Socket, URL, AbortController,
+    logConnectionState() {}, logSubscriptionMessage: () => 'logs:2:3',
+    receiveServiceLogs: message => logs.push(message),
     setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, delay }); return id; },
     clearTimeout: id => timers.delete(id),
     fetch: async () => { probes++; return { status: authStatus }; },
@@ -37,7 +40,8 @@ function setup(authStatus = 204) {
     },
   });
   vm.runInContext(fs.readFileSync('resources/public/service-stream.js', 'utf8'), context);
-  return { sockets, swaps, timers, handlers, button, status, redirects, probes: () => probes };
+  return { sockets, swaps, logs, timers, handlers, button, status, redirects,
+    probes: () => probes };
 }
 
 test('WebSocket delivers HTML fragments without periodic HTTP status requests', () => {
@@ -88,4 +92,15 @@ test('expired sessions return to login and watchdog detects silent disconnects',
   const revoked = setup();
   revoked.sockets[0].onclose({ code: 1008 });
   assert.deepEqual(revoked.redirects, ['/login']);
+});
+
+test('log subscription resumes on reconnect and log frames bypass HTML swaps', () => {
+  const ui = setup();
+  ui.sockets[0].onopen();
+  assert.equal(ui.sockets[0].sent, 'logs:2:3');
+  ui.sockets[0].onmessage({ data: 'log:3:2\ndata\n<script>text</script>' });
+  assert.equal(ui.swaps.length, 0);
+  assert.equal(ui.logs.length, 1);
+  ui.handlers['service-log-subscription']();
+  assert.equal(ui.sockets[0].sent, 'logs:2:3');
 });

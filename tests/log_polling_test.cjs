@@ -3,42 +3,42 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-test('logs remain text and polling stops when the panel closes', async () => {
+test('log pushes remain text and stale subscriptions cannot update the panel', () => {
   const elements = {
     'service-logs': { open: true, addEventListener() {} },
     'logs-status': {},
     'logs-output': { textContent: '', scrollTop: 10, scrollHeight: 100, addEventListener() {} },
     'logs-follow': { checked: false, addEventListener() {} },
   };
-  const timers = new Map();
-  let nextTimer = 0;
-  let resolveResponse;
+  let subscriptions = 0;
   const context = vm.createContext({
-    document: { getElementById: id => elements[id], addEventListener() {} },
-    AbortController,
-    setTimeout: (fn, delay) => { timers.set(++nextTimer, { fn, delay }); return nextTimer; },
-    clearTimeout: id => timers.delete(id),
-    fetch: () => new Promise(resolve => { resolveResponse = resolve; }),
+    document: {
+      getElementById: id => elements[id], addEventListener() {},
+      dispatchEvent() { subscriptions++; },
+    }, Event,
   });
   vm.runInContext(fs.readFileSync('resources/public/ansi.js', 'utf8'), context);
   const source = fs.readFileSync('resources/public/app.js', 'utf8');
-  vm.runInContext(source.slice(source.indexOf('let logTimer =')), context);
-  const request = vm.runInContext('refreshServiceLogs("/logs", 0)', context);
-  resolveResponse({ ok: true, headers: new Map(), text: async () => '<script>test</script>' });
-  await request;
+  vm.runInContext(source.slice(source.indexOf('let logSubscription =')), context);
+  vm.runInContext('logSubscription = "1"', context);
+  vm.runInContext('receiveServiceLogs("log:0:1\\ndata\\n<script>test</script>")',
+    context);
   assert.equal(elements['logs-output'].textContent, '<script>test</script>');
   assert.equal(elements['logs-output'].scrollTop, 10);
-  assert.deepEqual([...timers.values()].map(item => item.delay), [2000]);
-  const pending = vm.runInContext('refreshServiceLogs("/logs", 0)', context);
-  elements['service-logs'].open = false;
-  vm.runInContext('stopLogPolling()', context);
-  resolveResponse({ ok: true, headers: new Map(), text: async () => 'stale response' });
-  await pending;
+  vm.runInContext('stopLogStream(); logSubscription = "2"', context);
+  vm.runInContext('receiveServiceLogs("log:0:1\\ndata\\nstale response")', context);
   assert.equal(elements['logs-output'].textContent, '<script>test</script>');
-  assert.equal(timers.size, 0);
+  vm.runInContext('receiveServiceLogs("log:1:2\\ndata\\nnew service")', context);
+  assert.equal(elements['logs-output'].textContent, 'new service');
+  elements['service-logs'].open = false;
+  vm.runInContext('receiveServiceLogs("log:1:2\\ndata\\nclosed")', context);
+  assert.equal(elements['logs-output'].textContent, 'new service');
+  vm.runInContext('stopLogStream()', context);
+  assert.equal(vm.runInContext('logSubscriptionMessage()', context), 'logs:stop');
+  assert.equal(subscriptions, 2);
 });
 
-test('user scrolling toggles follow while polling preserves the selected mode', async () => {
+test('streaming preserves manual scrolling and resumes follow at the bottom', async () => {
   const listeners = {};
   let top = 800;
   const output = {
@@ -62,12 +62,13 @@ test('user scrolling toggles follow while polling preserves the selected mode', 
   });
   vm.runInContext(fs.readFileSync('resources/public/ansi.js', 'utf8'), context);
   const source = fs.readFileSync('resources/public/app.js', 'utf8');
-  vm.runInContext(source.slice(source.indexOf('let logTimer =')), context);
+  vm.runInContext(source.slice(source.indexOf('let logSubscription =')), context);
+  vm.runInContext('logSubscription = "1"', context);
   const scroll = () => listeners.scroll({ currentTarget: output });
   output.scrollTop = 400;
   scroll();
   assert.equal(follow.checked, false);
-  await vm.runInContext('refreshServiceLogs("/logs", 0)', context);
+  await vm.runInContext('receiveServiceLogs("log:0:1\\ndata\\nupdated logs")', context);
   scroll();
   assert.equal(output.scrollTop, 400);
   assert.equal(follow.checked, false);
@@ -75,12 +76,12 @@ test('user scrolling toggles follow while polling preserves the selected mode', 
   scroll();
   assert.equal(follow.checked, true);
   output.scrollHeight = 1200;
-  await vm.runInContext('refreshServiceLogs("/logs", 0)', context);
+  await vm.runInContext('receiveServiceLogs("log:0:1\\ndata\\nupdated logs")', context);
   scroll();
   assert.equal(output.scrollTop, 1000);
   assert.equal(follow.checked, true);
   follow.checked = false;
-  await vm.runInContext('refreshServiceLogs("/logs", 0)', context);
+  await vm.runInContext('receiveServiceLogs("log:0:1\\ndata\\nupdated logs")', context);
   scroll();
   assert.equal(follow.checked, false);
   output.scrollTop = 300;
@@ -198,7 +199,7 @@ test('fullscreen preserves logs and Escape restores before closing the panel', (
       querySelector: () => modalOpen,
       addEventListener(name, handler) { listeners[name] = handler; },
     },
-    stopLogPolling() { stopped++; },
+    stopLogStream() { stopped++; },
   });
   const source = fs.readFileSync('resources/public/app.js', 'utf8');
   vm.runInContext(source.slice(source.indexOf('function setLogsFullscreen'),

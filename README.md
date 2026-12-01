@@ -110,14 +110,20 @@ No H2 console is provided. Stop the dashboard before backing up the database.
 | Choose a theme | Yes | Yes |
 
 Permissions are also enforced on the server. Passwords use PBKDF2-HMAC-SHA256 with 600,000
-iterations and random salts. POST requests require CSRF tokens. Login sessions are stored in
-memory, so restarting the dashboard process requires signing in again.
+iterations and random salts. POST requests require CSRF tokens. Login sessions use encrypted,
+signed cookies with an eight-hour lifetime, enforced on HTTP requests and WebSocket connections.
+Cookies use HttpOnly and SameSite=Strict; enable `DASHBOARD_SECURE_COOKIE` when serving HTTPS.
+The encryption key is generated once in ignored `data/session.key`, so login survives dashboard
+and browser restarts until expiry. Override its path with `DASHBOARD_SESSION_KEY_FILE`.
+Keep this file private and persistent; replacing it invalidates existing login cookies.
+Submitting an expired login form redirects to a fresh form with an expiry notice. Credentials
+are not replayed automatically; other requests with invalid CSRF tokens remain blocked.
 Create accounts through the Add account modal on the Accounts page.
 Choose the Administrator or User role.
 
 Service deletion, account editing/deletion, automatic restart after service failure, and background
 status collection independent of page requests are not supported.
-Logs use polling, not live streaming.
+Open log panels receive updates over the authenticated WebSocket.
 
 ## Registering and editing services
 
@@ -182,7 +188,7 @@ check finishes; job changes are checked every 500 ms and pushed without waiting 
 Creating or editing a service refreshes the list and requests a fresh snapshot. The browser
 reconnects with backoff, disables controls while disconnected, and receives the current state
 after reconnecting. Logout and session expiry close the connection. Health-result ages are
-calculated locally. Log content still uses its separate, modal-only polling lifecycle.
+calculated locally. Log panels use subscriptions on the same connection.
 
 ### Asynchronous controls
 
@@ -207,9 +213,11 @@ psmux -L psmux-dashboard attach -t svc-1
 
 ## Service logs
 
-Administrators can open `Logs` on a card to view the latest 200 lines, up to 64 KiB. The modal
-polls every two seconds only while open and offers optional auto-scroll. Output is rendered as
-text, not interpreted as HTML.
+Administrators can open `Logs` on a card to view the latest 200 lines, up to 64 KiB. The bottom
+panel subscribes through the existing WebSocket only while open. The server checks subscribed
+logs every 500 ms and sends changed tails; identical subscriptions share a read per check.
+Closing the panel stops reads, and reconnecting resumes the subscription with the latest tail.
+Output is rendered as text with ANSI colors and optional auto-scroll, never interpreted as HTML.
 
 Capture begins with the next dashboard-managed start. Past logs from existing or external runs
 cannot be recovered. Health checks and separate stop command output are not captured. If the

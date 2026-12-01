@@ -54,9 +54,11 @@
         file (io/file "src" "psmux_dashboard" (str "reload_probe_" suffix ".clj"))
         source #(str "(ns " ns-name ")\n(defn value [] " % ")\n")
         value-symbol (symbol ns-name "value")
+        key-file (io/file (System/getProperty "java.io.tmpdir") (str suffix ".key"))
         settings {:host "127.0.0.1" :port 0 :database-url (str "jdbc:h2:mem:" suffix
                                                                ";DB_CLOSE_DELAY=-1")
                   :admin-user "dev-test" :admin-password "12345" :secure-cookie? false
+                  :session-key-file (.getPath key-file)
                   :control-lock (Object.) :timeout-ms 10000}]
     (try
       (spit file (source 1))
@@ -64,9 +66,12 @@
             store (get-in system [:config :session-store])
             user-id (:id ((requiring-resolve 'psmux-dashboard.db/user-by-name) (:ds system)
                                                                                "dev-test"))
-            session-id (session/write-session store nil {:user-id user-id})
-            request {:request-method :get :uri "/users" :headers {"cookie" (str "ring-session="
-                                                                                session-id)}}
+            session-id (session/write-session store nil
+                          {:user-id user-id :stream-id (str (UUID/randomUUID))
+                           :stream-expires (+ (System/currentTimeMillis) 60000)})
+            request {:request-method :get :uri "/users"
+                     :headers {"cookie" (str "ring-session="
+                                             (java.net.URLEncoder/encode session-id "UTF-8"))}}
             first-handler (:handler @(:application system))
             job-state ((requiring-resolve 'psmux-dashboard.jobs/runtime) (:config system))
             service-lock ((requiring-resolve 'psmux-dashboard.jobs/service-lock)
@@ -104,6 +109,7 @@
       (finally
         (dev/stop!)
         (Files/deleteIfExists (.toPath file))
+        (Files/deleteIfExists (.toPath key-file))
         (when (find-ns (symbol ns-name)) (remove-ns (symbol ns-name)))))
     (is (nil? @dev/runtime))))
 

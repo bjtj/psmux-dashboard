@@ -184,14 +184,13 @@ document.addEventListener("htmx:afterSwap", updateStatusAges);
 document.addEventListener("htmx:oobAfterSwap", updateStatusAges);
 document.addEventListener("visibilitychange", updateStatusAges);
 
-let logTimer = null;
-let logRequest = null;
+let logSubscription = null;
 let logGeneration = 0;
 let logScrollTop = 0;
 
 function setLogScrollPosition(output, top) {
   output.scrollTop = top;
-  // Ignore scroll events caused by polling or the Auto-scroll checkbox.
+  // Ignore scroll events caused by log updates or the Auto-scroll checkbox.
   logScrollTop = output.scrollTop;
 }
 
@@ -209,67 +208,55 @@ document.getElementById("logs-follow")?.addEventListener("change", (event) => {
   setLogScrollPosition(output, output.scrollHeight);
 });
 
-function stopLogPolling() {
+function stopLogStream() {
   logGeneration++;
-  clearTimeout(logTimer);
-  logRequest?.abort();
-  logRequest = null;
+  logSubscription = null;
+  document.dispatchEvent(new Event("service-log-subscription"));
 }
 
-async function refreshServiceLogs(url, generation) {
-  const dialog = document.getElementById("service-logs");
-  if (!dialog.open || generation !== logGeneration) return;
-  const controller = new AbortController();
-  logRequest = controller;
-  const timeout = setTimeout(() => controller.abort(), 10000);
+function receiveServiceLogs(message) {
+  const boundary = message.indexOf("\n");
+  const header = message.slice(0, boundary);
+  if (!logSubscription || header !== `log:${logGeneration}:${logSubscription}`
+      || !document.getElementById("service-logs").open) return;
+  const payload = message.slice(boundary + 1);
+  const split = payload.indexOf("\n");
+  const kind = payload.slice(0, split);
+  const text = payload.slice(split + 1);
   const status = document.getElementById("logs-status");
-  try {
-    const response = await fetch(url, {
-      headers: { "HX-Request": "true" }, signal: controller.signal, cache: "no-store",
-    });
-    if (generation !== logGeneration || !dialog.open) return;
-    if (response.headers.get("HX-Redirect")) {
-      stopLogPolling();
-      window.location.assign("/login");
-      return;
-    }
-    if (!response.ok) {
-      status.textContent = response.status === 403 ? "Administrator access required."
-        : response.status === 404 ? "Service not found." : "Unable to read logs. Retrying shortly.";
-      if ([403, 404].includes(response.status)) { stopLogPolling(); return; }
-    } else {
-      const text = await response.text();
-      if (generation !== logGeneration || !dialog.open) return;
-      const output = document.getElementById("logs-output");
-      const scroll = output.scrollTop;
-      renderAnsiLog(output, text);
-      const follow = document.getElementById("logs-follow").checked;
-      setLogScrollPosition(output, follow ? output.scrollHeight : scroll);
-      status.textContent = text ? ""
-        : "No logs yet.";
-    }
-  } catch {
-    if (dialog.open && generation === logGeneration) {
-      status.textContent = "Unable to read logs. Retrying shortly.";
-    }
-  } finally {
-    clearTimeout(timeout);
-    if (dialog.open && generation === logGeneration) {
-      logTimer = setTimeout(() => refreshServiceLogs(url, generation), 2000);
-    }
+  if (kind !== "data") {
+    status.textContent = text;
+    if (kind === "forbidden" || kind === "missing") stopLogStream();
+    return;
   }
+  const output = document.getElementById("logs-output");
+  const scroll = output.scrollTop;
+  renderAnsiLog(output, text);
+  const follow = document.getElementById("logs-follow").checked;
+  setLogScrollPosition(output, follow ? output.scrollHeight : scroll);
+  status.textContent = text ? "" : "No logs yet.";
+}
+
+function logSubscriptionMessage() {
+  return logSubscription ? `logs:${logSubscription}:${logGeneration}` : "logs:stop";
+}
+
+function logConnectionState(ready) {
+  if (logSubscription) document.getElementById("logs-status").textContent =
+    ready ? "Loading logs..." : "Reconnecting to live logs…";
 }
 
 document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-service-logs]");
   if (!button) return;
-  stopLogPolling();
+  stopLogStream();
   document.getElementById("logs-service-name").textContent = button.dataset.serviceName;
   document.getElementById("logs-output").textContent = "";
   logScrollTop = 0;
   document.getElementById("logs-status").textContent = "Loading logs...";
   document.getElementById("service-logs").show();
-  refreshServiceLogs(button.dataset.serviceLogs, logGeneration);
+  logSubscription = button.dataset.serviceLogs;
+  document.dispatchEvent(new Event("service-log-subscription"));
 });
 
 // Pointer capture keeps resizing active when the pointer leaves the top border.
@@ -356,7 +343,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 document.getElementById("service-logs")?.addEventListener("close", () => {
-  stopLogPolling();
+  stopLogStream();
   setLogsFullscreen(false);
 });
 

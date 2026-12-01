@@ -2,7 +2,8 @@
       :clojure.tools.namespace.repl/unload false}
  psmux-dashboard.stream
   "Stable WebSocket lifecycle. Resolve application Vars only under the code read lock."
-  (:require [psmux-dashboard.jobs :as jobs]
+  (:require [clojure.string :as str]
+            [psmux-dashboard.jobs :as jobs]
             [ring.websocket :as ws])
   (:import [java.util.concurrent ScheduledThreadPoolExecutor TimeUnit ThreadFactory]))
 
@@ -46,6 +47,7 @@
   (try
     (with-code
       #(let [health @(:health hub)
+             log-cache (atom {})
              records ((requiring-resolve 'psmux-dashboard.web/stream-records)
                       (:ds hub) (:config hub) (:records health))]
          (doseq [[socket client] @(:clients hub)]
@@ -58,20 +60,36 @@
                (and @(:sending? client) (> (- now @(:send-started client)) 30000))
                (close! socket 1011 "Send timed out")
                :else
-               (let [key [(:generation health) records (:role user) @(:refresh client)]
+               (let [subscription @(:logs client)
+                     log-key [(:role user) (:id subscription)]
+                     log-result (when subscription
+                                  (or (get @log-cache log-key)
+                                      (let [result
+                                            ((requiring-resolve 'psmux-dashboard.web/stream-logs)
+                                             (:ds hub) (:config hub) user (:id subscription))]
+                                        (swap! log-cache assoc log-key result)
+                                        result)))
+                     log-state [subscription log-result]
+                     log-changed? (and subscription (not= log-state @(:last-log client)))
+                     key [(:generation health) records (:role user) @(:refresh client)]
                      changed? (not= key @(:last-key client))
                      heartbeat? (> (- now @(:last-sent client)) 15000)]
-                 (when (and (or changed? heartbeat?)
+                 (when (and (or changed? log-changed? heartbeat?)
                             (compare-and-set! (:sending? client) false true))
                    (reset! (:send-started client) now)
                    (try
-                     (let [message (if changed?
+                     (let [message (cond changed?
                                      ((requiring-resolve 'psmux-dashboard.web/stream-markup)
                                       user records (:csrf client))
-                                     "heartbeat")]
+                                     log-changed?
+                                     (str "log:" (:generation subscription) ":" (:id subscription)
+                                          "\n" (str/join "\n" log-result))
+                                     :else "heartbeat")]
                        (ws/send socket message
                                 (fn []
-                                  (reset! (:last-key client) key)
+                                  (if changed?
+                                    (reset! (:last-key client) key)
+                                    (when log-changed? (reset! (:last-log client) log-state)))
                                   (reset! (:last-sent client) now)
                                   (reset! (:sending? client) false))
                                 (fn [_] (close! socket 1011 "Send failed"))))
@@ -114,13 +132,18 @@
            (swap! (:clients hub) assoc socket
                   {:session session :csrf csrf :sending? (atom false)
                    :last-key (atom nil) :last-sent (atom 0) :refresh (atom 0)
-                   :send-started (atom 0)})))))
+                   :send-started (atom 0) :logs (atom nil) :last-log (atom nil)})))))
    :on-message (fn [socket message]
-                 (if (= "refresh" message)
-                   (when-let [client (get @(get-in @hubs [(:control-lock config) :clients]
+                 (when-let [client (get @(get-in @hubs [(:control-lock config) :clients]
                                                   (atom {})) socket)]
-                     (swap! (:refresh client) inc))
-                   (close! socket 1008 "Read-only connection")))
+                   (cond
+                     (= "refresh" message) (swap! (:refresh client) inc)
+                     (= "logs:stop" message) (reset! (:logs client) nil)
+                     (and (string? message) (re-matches #"logs:[1-9][0-9]{0,17}:[0-9]{1,15}"
+                                                                      message))
+                     (let [[_ id generation] (str/split message #":")]
+                       (reset! (:logs client) {:id (parse-long id) :generation generation}))
+                     :else (close! socket 1008 "Read-only connection"))))
    :on-close (fn [socket _ _] (disconnect! config socket))
    :on-error (fn [socket _]
                (disconnect! config socket)
